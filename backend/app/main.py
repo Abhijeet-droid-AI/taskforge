@@ -12,6 +12,7 @@ from app.core.exceptions import AppError, register_exception_handlers
 from app.core.logging import configure_logging
 from app.database.session import engine
 from app.middleware.request_id import RequestIDMiddleware
+from app.modules.auth.router import router as auth_router
 
 API_VERSION = "0.1.0"
 
@@ -55,6 +56,8 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             ) from None
         return {"status": "ok"}
+
+    app.include_router(auth_router, prefix=settings.api_v1_prefix)
 
     return app
 
