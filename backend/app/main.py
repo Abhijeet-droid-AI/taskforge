@@ -1,0 +1,62 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core.config import get_settings
+from app.core.exceptions import AppError, register_exception_handlers
+from app.core.logging import configure_logging
+from app.database.session import engine
+from app.middleware.request_id import RequestIDMiddleware
+
+API_VERSION = "0.1.0"
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=API_VERSION,
+        description="TaskForge project management API with policy-based access control.",
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        debug=False,
+    )
+
+    # Order matters: middleware added last runs first. CORS runs outermost so
+    # error responses also carry CORS headers.
+    app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    register_exception_handlers(app)
+
+    @app.get("/health", tags=["health"], summary="Liveness and database check")
+    def health() -> dict[str, str]:
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            raise AppError(
+                "The database is not available.",
+                code="service_unavailable",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            ) from None
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()
