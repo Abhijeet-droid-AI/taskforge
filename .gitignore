@@ -1,3 +1,6 @@
+# Assignment and reference PDFs
+*.pdf
+
 # Environment files (never commit secrets)
 .env
 .env.*

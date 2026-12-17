@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
+    # Authorization (PBAC)
+    # Path to a YAML policy file. Default: app/authorization/policies.yaml
+    authorization_policy_path: str | None = None
+
     # CORS (comma-separated origins)
     cors_origins: str = "http://localhost:3000"
 

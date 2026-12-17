@@ -1,0 +1,265 @@
+# TaskForge authorization policies (PBAC).
+#
+# How to read a rule:
+#   - resource  : the resource kind in the request ("project", "member", "task", "dashboard")
+#   - actions   : "resource:verb" names handled by the service
+#   - effect    : allow or deny. A matching deny always wins over an allow.
+#   - conditions: all / any / not groups. Leaves compare a fact path (left) with
+#                 a literal (value) or another fact path (right).
+#                 Operators: eq, ne, in, exists, is_null.
+#
+# Facts are supplied by the service for each request (see app/authorization/facts.py):
+#   subject    : id, email, authenticated
+#   project    : id, owner_id, name
+#   membership : project_id, user_id          (only present when the user is a member)
+#   task       : id, project_id, creator_id, assignee_id, status, priority, due_date, completed
+#   target     : user_id                      (the user a member:* action targets)
+#
+# Missing facts never grant access. Default is deny when no rule matches.
+# Changing this file changes access rules; no Python change is needed.
+
+version: 1
+default_effect: deny
+
+policies:
+  # ------------------------------------------------------------------ dashboard
+  - id: dashboard-read-authenticated
+    description: Any signed-in user can read their dashboard. Data is limited to their projects.
+    effect: allow
+    resource: dashboard
+    actions:
+      - dashboard:read
+    conditions:
+      all:
+        - left: subject.authenticated
+          operator: eq
+          value: true
+
+  # ------------------------------------------------------------------- projects
+  - id: project-list-authenticated
+    description: Any signed-in user can list projects. The service returns only member projects.
+    effect: allow
+    resource: project
+    actions:
+      - project:list
+    conditions:
+      all:
+        - left: subject.authenticated
+          operator: eq
+          value: true
+
+  - id: project-create-authenticated
+    description: Any signed-in user can create a project and becomes its owner.
+    effect: allow
+    resource: project
+    actions:
+      - project:create
+    conditions:
+      all:
+        - left: subject.authenticated
+          operator: eq
+          value: true
+
+  - id: project-read-member
+    description: Only members of a project can view it.
+    effect: allow
+    resource: project
+    actions:
+      - project:read
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: project-update-owner
+    description: Only the project owner can update a project.
+    effect: allow
+    resource: project
+    actions:
+      - project:update
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+        - left: project.owner_id
+          operator: eq
+          right: subject.id
+
+  - id: project-delete-owner
+    description: Only the project owner can delete a project.
+    effect: allow
+    resource: project
+    actions:
+      - project:delete
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+        - left: project.owner_id
+          operator: eq
+          right: subject.id
+
+  # -------------------------------------------------------------------- members
+  - id: member-list-member
+    description: Project members can list the members of their project.
+    effect: allow
+    resource: member
+    actions:
+      - member:list
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: member-add-owner
+    description: Only the project owner can add members.
+    effect: allow
+    resource: member
+    actions:
+      - member:add
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+        - left: project.owner_id
+          operator: eq
+          right: subject.id
+
+  - id: member-remove-owner
+    description: Only the project owner can remove members, and the owner can never be removed.
+    effect: allow
+    resource: member
+    actions:
+      - member:remove
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+        - left: project.owner_id
+          operator: eq
+          right: subject.id
+        - left: target.user_id
+          operator: ne
+          right: project.owner_id
+
+  # ---------------------------------------------------------------------- tasks
+  - id: task-list-member
+    description: Project members can list tasks in their project.
+    effect: allow
+    resource: task
+    actions:
+      - task:list
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: task-read-member
+    description: Only project members can view a task.
+    effect: allow
+    resource: task
+    actions:
+      - task:read
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: task-create-member
+    description: Project members can create tasks in their project.
+    effect: allow
+    resource: task
+    actions:
+      - task:create
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: task-update-member
+    description: Project members can edit tasks in their project.
+    effect: allow
+    resource: task
+    actions:
+      - task:update
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: task-transition-member
+    description: Project members can change the status of tasks in their project.
+    effect: allow
+    resource: task
+    actions:
+      - task:transition
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+
+  - id: task-delete-owner-or-creator
+    description: The project owner or the task creator can delete a task. Both must be members.
+    effect: allow
+    resource: task
+    actions:
+      - task:delete
+    conditions:
+      all:
+        - left: membership.user_id
+          operator: eq
+          right: subject.id
+        - left: membership.project_id
+          operator: eq
+          right: project.id
+        - any:
+            - left: project.owner_id
+              operator: eq
+              right: subject.id
+            - left: task.creator_id
+              operator: eq
+              right: subject.id

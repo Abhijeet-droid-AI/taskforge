@@ -52,6 +52,7 @@ def _run_migrations() -> None:
 
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    config.attributes["configure_logging"] = False
     command.upgrade(config, "head")
 
 

@@ -13,8 +13,10 @@ import app.models  # noqa: F401  (registers all models on Base.metadata)
 
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# The app configures its own JSON logging. Skip Alembic's logging setup when
+# migrations run inside the test suite so root handlers stay intact.
+if config.config_file_name is not None and config.attributes.get("configure_logging", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Use percent escaping because Alembic reads the URL through configparser.
 config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))

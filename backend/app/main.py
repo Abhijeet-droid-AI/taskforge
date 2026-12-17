@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.authorization import get_policy_engine
 from app.core.config import get_settings
 from app.core.exceptions import AppError, register_exception_handlers
 from app.core.logging import configure_logging
@@ -43,6 +44,9 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    # Validate the policy file at startup. A bad policy file stops the app.
+    get_policy_engine()
 
     @app.get("/health", tags=["health"], summary="Liveness and database check")
     def health() -> dict[str, str]:
