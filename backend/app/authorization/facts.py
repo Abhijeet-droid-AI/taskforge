@@ -47,6 +47,7 @@ def task_facts(task: "Task") -> dict[str, Any]:
         "project_id": _normalize(task.project_id),
         "creator_id": _normalize(task.creator_id),
         "assignee_id": _normalize(task.assignee_id),
+        "description": task.description,
         "status": _normalize(task.status),
         "priority": _normalize(task.priority),
         "due_date": _normalize(task.due_date),

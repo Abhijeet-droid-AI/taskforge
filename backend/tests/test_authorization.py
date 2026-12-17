@@ -50,16 +50,23 @@ def make_membership(project: SimpleNamespace, user: SimpleNamespace) -> SimpleNa
 
 
 def make_task(
-    project: SimpleNamespace, creator: SimpleNamespace, status: str = "todo"
+    project: SimpleNamespace,
+    creator: SimpleNamespace,
+    status: str = "todo",
+    *,
+    assignee: SimpleNamespace | None = None,
+    description: str = "Do the work",
+    due_date: Any = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         project_id=project.id,
         creator_id=creator.id,
-        assignee_id=None,
+        assignee_id=assignee.id if assignee is not None else None,
+        description=description,
         status=status,
         priority="medium",
-        due_date=None,
+        due_date=due_date,
         completed_at=None,
     )
 
@@ -146,7 +153,7 @@ def test_default_policy_file_loads() -> None:
     engine = get_policy_engine()
     assert engine.source.endswith("policies.yaml")
     assert engine.version.startswith("v1-")
-    assert engine.policy_count == 15
+    assert engine.policy_count == 16
     assert engine.document.default_effect == "deny"
 
 
@@ -172,6 +179,7 @@ def test_expected_actions_are_all_covered() -> None:
         ("task", "task:create"),
         ("task", "task:update"),
         ("task", "task:transition"),
+        ("task", "task:complete"),
         ("task", "task:delete"),
     }
     assert covered == expected
@@ -730,38 +738,118 @@ def test_task_rules_for_members_and_outsiders(engine: PolicyEngine) -> None:
         "task": task_facts(task),
     }
     outsider_facts = {"project": project_facts(project), "task": task_facts(task)}
-    for action in ["task:list", "task:read", "task:create", "task:update", "task:transition"]:
+    for action in ["task:list", "task:read", "task:create", "task:transition"]:
         member_decision = engine.evaluate(build_context(member, action, "task", **member_facts))
         outsider_decision = engine.evaluate(build_context(outsider, action, "task", **outsider_facts))
         assert member_decision.allowed is True, action
+        assert member_decision.policy_id is not None
         assert outsider_decision.allowed is False, action
 
+    # task:list and task:create need no task fact.
+    no_task_facts = {
+        "project": project_facts(project),
+        "membership": membership_facts(make_membership(project, member)),
+    }
+    assert engine.is_allowed(build_context(member, "task:list", "task", **no_task_facts)) is True
+    assert engine.is_allowed(build_context(member, "task:create", "task", **no_task_facts)) is True
+    assert engine.is_allowed(build_context(outsider, "task:list", "task", project=project_facts(project))) is False
+    assert engine.is_allowed(build_context(outsider, "task:create", "task", project=project_facts(project))) is False
 
-def test_task_delete_owner_or_creator(engine: PolicyEngine) -> None:
+
+def test_task_update_creator_or_assignee_only(engine: PolicyEngine) -> None:
+    owner = make_user("owner@example.com")
+    creator = make_user("creator@example.com")
+    assignee = make_user("assignee@example.com")
+    other_member = make_user("other@example.com")
+    outsider = make_user("outsider@example.com")
+    project = make_project(owner)
+    task = make_task(project, creator, assignee=assignee)
+
+    def update(user: SimpleNamespace, *, member: bool = True) -> Any:
+        facts: dict[str, Any] = {"project": project_facts(project), "task": task_facts(task)}
+        if member:
+            facts["membership"] = membership_facts(make_membership(project, user))
+        return engine.evaluate(build_context(user, "task:update", "task", **facts))
+
+    creator_decision = update(creator)
+    assignee_decision = update(assignee)
+    other_decision = update(other_member)
+    owner_not_creator_or_assignee = update(owner)
+    creator_without_membership = update(creator, member=False)
+    assignee_without_membership = update(assignee, member=False)
+    outsider_decision = update(outsider, member=False)
+
+    assert creator_decision.allowed is True
+    assert creator_decision.policy_id == "task-update-creator-or-assignee"
+    assert assignee_decision.allowed is True
+    assert assignee_decision.policy_id == "task-update-creator-or-assignee"
+    assert other_decision.allowed is False
+    # The owner can edit only when they created the task or are assigned to it.
+    assert owner_not_creator_or_assignee.allowed is False
+    assert creator_without_membership.allowed is False
+    assert assignee_without_membership.allowed is False
+    assert outsider_decision.allowed is False
+
+
+def test_task_complete_requires_assignee_description_and_due_date(
+    engine: PolicyEngine,
+) -> None:
+    owner = make_user("owner@example.com")
+    member = make_user("member@example.com")
+    outsider = make_user("outsider@example.com")
+    project = make_project(owner)
+    membership = make_membership(project, member)
+
+    def complete(user: SimpleNamespace, task: SimpleNamespace, *, is_member: bool = True) -> Any:
+        facts: dict[str, Any] = {"project": project_facts(project), "task": task_facts(task)}
+        if is_member:
+            facts["membership"] = membership_facts(membership)
+        return engine.evaluate(build_context(user, "task:complete", "task", **facts))
+
+    complete_task = make_task(
+        project, owner, status="in_progress", assignee=member, description="Done soon", due_date="2026-12-31"
+    )
+    allowed = complete(member, complete_task)
+    assert allowed.allowed is True
+    assert allowed.policy_id == "task-complete-requirements"
+
+    assert complete(member, make_task(project, owner, assignee=None, due_date="2026-12-31")).allowed is False
+    assert complete(member, make_task(project, owner, assignee=member, description="", due_date="2026-12-31")).allowed is False
+    assert complete(member, make_task(project, owner, assignee=member, due_date=None)).allowed is False
+    assert complete(outsider, complete_task, is_member=False).allowed is False
+
+
+def test_task_delete_owner_only_and_todo_only(engine: PolicyEngine) -> None:
     owner = make_user("owner@example.com")
     creator = make_user("creator@example.com")
     other_member = make_user("other@example.com")
     outsider = make_user("outsider@example.com")
     project = make_project(owner)
-    task = make_task(project, creator)
+    todo_task = make_task(project, creator, status="todo")
+    in_progress_task = make_task(project, creator, status="in_progress")
+    completed_task = make_task(project, creator, status="completed")
 
-    def remove(user: SimpleNamespace, *, member: bool = True) -> Any:
+    def remove(user: SimpleNamespace, task: SimpleNamespace, *, member: bool = True) -> Any:
         facts: dict[str, Any] = {"project": project_facts(project), "task": task_facts(task)}
         if member:
             facts["membership"] = membership_facts(make_membership(project, user))
         return engine.evaluate(build_context(user, "task:delete", "task", **facts))
 
-    owner_decision = remove(owner)
-    creator_decision = remove(creator)
-    other_member_decision = remove(other_member)
-    creator_without_membership = remove(creator, member=False)
-    outsider_decision = remove(outsider, member=False)
+    owner_decision = remove(owner, todo_task)
+    creator_decision = remove(creator, todo_task)
+    other_member_decision = remove(other_member, todo_task)
+    owner_in_progress = remove(owner, in_progress_task)
+    owner_completed = remove(owner, completed_task)
+    owner_without_membership = remove(owner, todo_task, member=False)
+    outsider_decision = remove(outsider, todo_task, member=False)
 
     assert owner_decision.allowed is True
-    assert owner_decision.policy_id == "task-delete-owner-or-creator"
-    assert creator_decision.allowed is True
-    assert creator_decision.policy_id == "task-delete-owner-or-creator"
+    assert owner_decision.policy_id == "task-delete-owner-todo"
+    # The creator cannot delete unless they are the project owner.
+    assert creator_decision.allowed is False
     assert other_member_decision.allowed is False
-    # The creator must still be a project member.
-    assert creator_without_membership.allowed is False
+    # The owner can delete only Todo tasks.
+    assert owner_in_progress.allowed is False
+    assert owner_completed.allowed is False
+    assert owner_without_membership.allowed is False
     assert outsider_decision.allowed is False
