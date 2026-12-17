@@ -17,7 +17,8 @@ ENV BACKEND_URL=${BACKEND_URL} \
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# Git does not track empty folders, so `public` may be missing in a fresh clone.
+RUN mkdir -p public && npm run build
 
 # ---- Runtime ----
 FROM node:22-alpine AS runner
