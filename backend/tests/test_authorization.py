@@ -459,7 +459,7 @@ ROOTS: dict[str, dict[str, Any]] = {
         (cond("task.assignee_id", "exists"), False),
         (cond("missing.path", "exists"), False),
         (cond("task.assignee_id", "is_null"), True),
-        (cond("missing.path", "is_null"), True),
+        (cond("missing.path", "is_null"), False),
         (cond("subject.id", "is_null"), False),
         (cond("subject.id", "starts_with", value="u-"), False),
     ],

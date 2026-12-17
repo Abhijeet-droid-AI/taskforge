@@ -23,7 +23,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 def _derive_test_database_url() -> str:
-    configured = os.environ.get("TEST_DATABASE_URL")
+    configured = os.environ.get("TEST_DATABASE_URL") or get_settings().test_database_url
     if configured:
         return configured
     base = make_url(get_settings().database_url)
@@ -85,6 +85,15 @@ def _database() -> Generator[None, None, None]:
     with admin.connect() as connection:
         connection.execute(text(f"DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
     admin.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter() -> Generator[None, None, None]:
+    from app.core.rate_limit import login_limiter
+
+    login_limiter.reset()
+    yield
+    login_limiter.reset()
 
 
 @pytest.fixture

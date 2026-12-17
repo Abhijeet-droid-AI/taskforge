@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql+psycopg://taskforge:taskforge@localhost:5432/taskforge"
+    test_database_url: str | None = None
 
     # Authentication
     jwt_secret_key: str = "dev-only-secret-change-me"
@@ -40,6 +41,10 @@ class Settings(BaseSettings):
     cookie_name: str = "taskforge_access_token"
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+
+    # Login rate limiting (per client IP and email)
+    login_rate_limit: int = 5
+    login_rate_limit_window_seconds: int = 60
 
     # Authorization (PBAC)
     # Path to a YAML policy file. Default: app/authorization/policies.yaml
@@ -58,6 +63,8 @@ class Settings(BaseSettings):
         if self.environment == "production":
             if self.jwt_secret_key in _DEV_SECRETS or len(self.jwt_secret_key) < 32:
                 raise ValueError("JWT_SECRET_KEY must be a strong secret (32+ chars) in production.")
+            if not self.cookie_secure:
+                raise ValueError("COOKIE_SECURE must be true in production.")
         return self
 
     @property

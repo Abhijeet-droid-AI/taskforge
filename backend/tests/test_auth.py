@@ -341,3 +341,38 @@ def test_logout_clears_cookie_and_ends_session(client: TestClient) -> None:
 def test_logout_without_session_is_still_204(client: TestClient) -> None:
     response = client.post(f"{AUTH}/logout")
     assert response.status_code == 204
+
+
+def test_logout_revokes_the_token_server_side(client: TestClient) -> None:
+    assert register_user(client).status_code == 201
+    token = client.cookies.get(get_settings().cookie_name)
+    assert token
+
+    assert client.post(f"{AUTH}/logout").status_code == 204
+
+    # The old token must stop working even if it is sent again.
+    replay = client.get(f"{AUTH}/me", headers=auth_cookie_header(token))
+    assert replay.status_code == 401
+    assert replay.json()["error"]["code"] == "authentication_failed"
+
+
+def test_login_is_rate_limited(client: TestClient, db_session: Session) -> None:
+    create_user(db_session)
+    for _ in range(5):
+        assert login_user(client, password="Wrong-Password-99").status_code == 401
+
+    blocked = login_user(client, password="Wrong-Password-99")
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "too_many_requests"
+
+
+def test_production_requires_secure_cookie() -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError, match="COOKIE_SECURE"):
+        Settings(environment="production", jwt_secret_key="s" * 40, cookie_secure=False)
+
+    settings = Settings(environment="production", jwt_secret_key="s" * 40, cookie_secure=True)
+    assert settings.is_production is True

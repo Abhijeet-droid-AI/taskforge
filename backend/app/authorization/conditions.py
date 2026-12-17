@@ -60,7 +60,8 @@ def _op_exists(left: Any) -> bool:
 
 
 def _op_is_null(left: Any) -> bool:
-    return left is MISSING or left is None
+    # A missing fact is not "null": missing facts fail closed.
+    return left is None
 
 
 _UNARY_FUNCS = {

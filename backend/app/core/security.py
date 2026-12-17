@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -58,15 +59,22 @@ def create_access_token(
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> uuid.UUID:
-    """Validate signature, expiry and claims. Returns the user ID."""
+@dataclass(frozen=True, slots=True)
+class AccessTokenClaims:
+    user_id: uuid.UUID
+    jti: str
+    expires_at: datetime
+
+
+def decode_access_token_claims(token: str) -> AccessTokenClaims:
+    """Validate signature, expiry and claims. Returns the token claims."""
     settings = get_settings()
     try:
         payload = jwt.decode(
             token,
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
-            options={"require": ["exp", "iat", "sub"]},
+            options={"require": ["exp", "iat", "sub", "jti"]},
         )
     except jwt.ExpiredSignatureError:
         raise AuthenticationError(
@@ -78,10 +86,20 @@ def decode_access_token(token: str) -> uuid.UUID:
 
     if payload.get("type") != TOKEN_TYPE:
         raise AuthenticationError("Invalid authentication token.")
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti:
+        raise AuthenticationError("Invalid authentication token.")
     try:
-        return uuid.UUID(str(payload["sub"]))
-    except ValueError:
+        user_id = uuid.UUID(str(payload["sub"]))
+        expires_at = datetime.fromtimestamp(float(payload["exp"]), tz=timezone.utc)
+    except (ValueError, TypeError, OverflowError):
         raise AuthenticationError("Invalid authentication token.") from None
+    return AccessTokenClaims(user_id=user_id, jti=jti, expires_at=expires_at)
+
+
+def decode_access_token(token: str) -> uuid.UUID:
+    """Validate signature, expiry and claims. Returns the user ID."""
+    return decode_access_token_claims(token).user_id
 
 
 def set_access_token_cookie(response: Response, token: str) -> None:

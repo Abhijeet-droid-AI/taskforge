@@ -81,18 +81,34 @@ class ValidationFailedError(AppError):
     default_message = "The request contains invalid data."
 
 
+class TooManyRequestsError(AppError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "too_many_requests"
+    default_message = "Too many requests. Please try again later."
+
+
+def _request_id(request: Request) -> str:
+    """Read the request ID even after the middleware has reset the context."""
+    value = getattr(request.state, "request_id", None)
+    return str(value) if value else get_request_id()
+
+
 def _error_response(
+    request: Request,
     status_code: int,
     code: str,
     message: str,
     details: object | None = None,
 ) -> JSONResponse:
+    request_id = _request_id(request)
     error: dict[str, object] = {"code": code, "message": message}
     if details is not None:
         error["details"] = details
+    headers = {"X-Request-ID": request_id} if request_id and request_id != "-" else None
     return JSONResponse(
         status_code=status_code,
-        content={"error": error, "request_id": get_request_id()},
+        content={"error": error, "request_id": request_id},
+        headers=headers,
     )
 
 
@@ -113,13 +129,25 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         if exc.status_code >= 500:
-            logger.exception("Application error", extra={"code": exc.code, "path": request.url.path})
+            logger.exception(
+                "Application error",
+                extra={
+                    "request_id": _request_id(request),
+                    "code": exc.code,
+                    "path": request.url.path,
+                },
+            )
         else:
             logger.info(
                 "Request rejected",
-                extra={"code": exc.code, "status_code": exc.status_code, "path": request.url.path},
+                extra={
+                    "request_id": _request_id(request),
+                    "code": exc.code,
+                    "status_code": exc.status_code,
+                    "path": request.url.path,
+                },
             )
-        return _error_response(exc.status_code, exc.code, exc.message, exc.details)
+        return _error_response(request, exc.status_code, exc.code, exc.message, exc.details)
 
     @app.exception_handler(RequestValidationError)
     async def _handle_request_validation(
@@ -139,6 +167,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             extra={"path": request.url.path, "errors": details},
         )
         return _error_response(
+            request,
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "validation_failed",
             "The request contains invalid data.",
@@ -151,15 +180,20 @@ def register_exception_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         code = _HTTP_CODES.get(exc.status_code, "http_error")
         message = str(exc.detail) if exc.detail else "The request could not be completed."
-        return _error_response(exc.status_code, code, message)
+        return _error_response(request, exc.status_code, code, message)
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         logger.exception(
             "Unhandled exception",
-            extra={"path": request.url.path, "method": request.method},
+            extra={
+                "request_id": _request_id(request),
+                "path": request.url.path,
+                "method": request.method,
+            },
         )
         return _error_response(
+            request,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             "internal_error",
             "An unexpected error occurred.",
