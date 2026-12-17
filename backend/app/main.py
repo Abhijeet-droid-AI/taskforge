@@ -14,6 +14,7 @@ from app.core.logging import configure_logging
 from app.database.session import engine
 from app.middleware.request_id import RequestIDMiddleware
 from app.modules.auth.router import router as auth_router
+from app.modules.dashboard.router import router as dashboard_router
 from app.modules.projects.router import router as projects_router
 from app.modules.tasks.router import router as tasks_router
 
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
+    app.include_router(dashboard_router, prefix=settings.api_v1_prefix)
     app.include_router(projects_router, prefix=settings.api_v1_prefix)
     app.include_router(tasks_router, prefix=settings.api_v1_prefix)
 
