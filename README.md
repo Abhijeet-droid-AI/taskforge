@@ -9,6 +9,8 @@ Access Control (PBAC) engine. There are no roles such as admin or member.
 Each request is checked against policies that use facts about the user, the
 resource, and the action.
 
+New here? Start with the [Quick Start guide](QUICKSTART.md).
+
 ## Features
 
 - **Authentication**: register, login, logout, and current-user session.
@@ -64,8 +66,10 @@ PostgreSQL (port 5432)
 - **Routers** are thin. They parse requests and call services.
 - **Services** hold the business logic and call the authorization layer.
 - **Authorization** lives only in `backend/app/authorization/`. Policies are
-  loaded from `policies.yaml` and checked with facts such as `is_member`,
-  `is_owner`, `is_creator`, `is_assignee`, and `task_status`.
+  loaded from `policies.yaml` and checked with facts about the user
+  (`subject`), the project, the user's membership, the task, and the action.
+  Services pass a fact only when it exists, so a non-member has no
+  `membership` fact and fails the member rules.
 - **Fail closed**: a missing fact or an unknown operator denies the request.
   Deny rules override allow rules.
 - The browser talks to `/api/*` on the frontend origin. Next.js forwards those
@@ -82,7 +86,7 @@ PostgreSQL (port 5432)
 |   |   |-- database/            # engine, session, base
 |   |   |-- middleware/          # request ID
 |   |   |-- models/              # SQLAlchemy models
-|   |   |-- modules/             # auth, projects, tasks, dashboard
+|   |   |-- modules/             # auth, users, projects, tasks, dashboard
 |   |   |-- schemas/             # Pydantic schemas
 |   |   `-- main.py
 |   |-- migrations/              # Alembic migrations
@@ -96,6 +100,7 @@ PostgreSQL (port 5432)
 |   |   `-- lib/                 # API client, query hooks
 |   |-- Dockerfile
 |   `-- package.json
+|-- docs/                        # PBAC reference and interview guide
 |-- docker-compose.yml
 `-- .github/workflows/ci.yml
 ```
@@ -259,14 +264,14 @@ Each response also carries an `X-Request-ID` header. Unknown resources return
 ## Access control
 
 Policies live in `backend/app/authorization/policies.yaml`. The file defines a
-version, a default effect (`deny`), and a list of policy rules. Each rule has
-an action, a resource, an effect (`allow` or `deny`), and conditions. Conditions
-support `all`, `any`, and `not`, and the operators `eq`, `ne`, `in`, `exists`,
-and `is_null`.
+version, a default effect (`deny`), and a list of policy rules (16 bundled
+policies). Each rule has an action, a resource, an effect (`allow` or `deny`),
+and conditions. Conditions support `all`, `any`, and `not`, and the operators
+`eq`, `ne`, `in`, `exists`, and `is_null`.
 
 To change access rules, edit the YAML file or set `AUTHORIZATION_POLICY_PATH` to
 a custom file. The policy file is validated at startup. An invalid file stops
-the server.
+the server. See [docs/PBAC.md](docs/PBAC.md) for the full policy reference.
 
 ## Testing and checks
 
@@ -298,6 +303,17 @@ dropped automatically. Set `TEST_DATABASE_URL` to override the default.
 
 ## Docs
 
+- [Quick Start guide](QUICKSTART.md): the short setup path, a five-minute
+  tour, checks, and troubleshooting.
+- [Architecture](docs/ARCHITECTURE.md): components, layers, data model,
+  request flow, security, and design trade-offs.
+- [API reference](docs/API.md): every endpoint with request and response
+  examples, error codes, and permission summary.
+- [PBAC reference](docs/PBAC.md): policy format, facts, operators, bundled
+  policies, and how to change a rule.
+- [Interview and demo guide](docs/INTERVIEW_GUIDE.md): architecture, request
+  flow, design decisions, trade-offs, and a demo script.
+- [Frontend guide](frontend/README.md): frontend setup, structure, and tests.
 - Swagger UI: `/docs` on the backend
 - ReDoc: `/redoc` on the backend
 - OpenAPI JSON: `/openapi.json` on the backend
